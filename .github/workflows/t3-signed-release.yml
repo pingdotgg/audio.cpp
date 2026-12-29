@@ -1,0 +1,81 @@
+name: T3 signed release
+
+# Publishes the release T3 Code downloads: the libraries of a "T3 release", with the Windows ones replaced by those
+# T3 Code's "Sign audio.cpp for Windows" workflow signed. Nothing is built or uploaded by hand: every file must carry
+# the provenance of the workflow that made it. The last of three steps, see ci/t3/README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The unsigned release, such as t3-2026.12.19
+        required: true
+      signing_run:
+        description: Run id of "Sign audio.cpp for Windows" in pingdotgg/t3code
+        required: true
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/t3/portable-builds'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Reads the signing run's artifact; T3 Code is public, so this repository's token is enough.
+      actions: read
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      RUN: ${{ inputs.signing_run }}
+    steps:
+      - name: Collect the libraries and check who made them
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^t3-[0-9]{4}\.[0-9]{2}\.[0-9]{2}$ && "$RUN" =~ ^[0-9]+$ ]]
+          gh release download "$TAG" -D built
+          rm built/SHA256SUMS
+          for file in built/*; do
+            gh attestation verify "$file" --repo "$GH_REPO" --deny-self-hosted-runners \
+              --signer-workflow "$GH_REPO/.github/workflows/t3-release.yml" --source-ref refs/heads/t3/portable-builds
+          done
+
+          artifact="$(gh api "repos/pingdotgg/t3code/actions/runs/$RUN/artifacts" \
+            --jq '.artifacts[] | select(.name == "audio-cpp-windows") | .id')"
+          gh api "repos/pingdotgg/t3code/actions/artifacts/$artifact/zip" > signed.zip
+          unzip -q signed.zip -d signed
+          rm signed/SHA256SUMS
+          for file in signed/*; do
+            gh attestation verify "$file" --repo pingdotgg/t3code --deny-self-hosted-runners \
+              --signer-workflow pingdotgg/t3code/.github/workflows/sign-audio-cpp.yml --source-ref refs/heads/main
+          done
+
+          mkdir assets
+          for arch in x64 arm64; do
+            test -f "built/audio-$TAG-lib-windows-$arch-vulkan.zip"
+            mv "signed/audio-$TAG-signed-lib-windows-$arch-vulkan.zip" assets/
+            rm "built/audio-$TAG-lib-windows-$arch-vulkan.zip"
+          done
+          test -z "$(ls signed)"
+          for file in built/*; do
+            name="$(basename "$file")"
+            mv "$file" "assets/${name/audio-$TAG-/audio-$TAG-signed-}"
+          done
+          ls -l assets
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: assets/*
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          commit="$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)"
+          cd assets
+          sha256sum --binary * > SHA256SUMS
+          gh release create "$TAG-signed" --target "$commit" --title "$TAG-signed" --notes "The libraries of [$TAG](https://github.com/$GH_REPO/releases/tag/$TAG), built from $commit, with the Windows ones [signed by T3 Code](https://github.com/pingdotgg/t3code/actions/runs/$RUN). T3 Code downloads this release." *
+          cat SHA256SUMS

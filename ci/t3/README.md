@@ -27,21 +27,23 @@ The `T3 release` workflow builds the library the way transcribe.cpp builds its o
   `AUDIOCPP_ESPEAK_DATA` and `AUDIOCPP_ESPEAK_CACHE` at its own state directory. Windows ARM64
   builds eSpeak with MSVC, since eSpeak's static build is only validated with it on Windows.
 
-To update from upstream, rebase `t3/portable-builds` onto `upstream/main` and keep the fork's
-commits on top, so each stays a reviewable patch. Build the macOS library locally and run T3 Code's
-local voices against it before releasing. Keep the old branch tip under a `backup/` tag until the
-new release ships.
+To update from upstream, merge `upstream/main` into a branch off `t3/portable-builds` and open it as a pull request
+here, so every commit T3 Code has shipped stays on the branch. Build the macOS library locally and run T3 Code's
+local voices against it before releasing.
 
-To release, run the `T3 release` workflow with a tag such as `t3-2026.11.15`, then pin the
-published archives and their SHA-256 hashes in T3 Code's `packages/audio-cpp/src/runtime.ts`.
-Releases stay published, since older T3 Code builds download the ones they pin.
+To release, in this order. Nothing is uploaded by hand, and each step checks the provenance of the files it takes from
+the one before:
 
-Windows Smart App Control can block unsigned DLLs. To sign both Windows archives before
-checksumming them, configure the release repository's Azure Artifact Signing secrets:
-`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TRUSTED_SIGNING_ENDPOINT`,
-`AZURE_TRUSTED_SIGNING_ACCOUNT_NAME` and `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`.
-Without the endpoint the workflow warns and publishes unsigned builds. With it, a signing
-or verification failure stops publication.
+1. Merge the change into `t3/portable-builds` with a merge commit and run `T3 release` there with a tag such as
+   `t3-2026.11.15`. It builds all six platforms and publishes them as a prerelease, with unsigned Windows libraries.
+2. In T3 Code, pin the tag, the source commit and both Windows digests in `.github/workflows/sign-audio-cpp.yml`, merge,
+   and run `Sign audio.cpp for Windows`. Windows Smart App Control can block unsigned DLLs, and the Azure signing
+   secrets exist only there.
+3. Run `T3 signed release` here with the tag and the id of the signing run. It publishes `<tag>-signed`.
+
+Then pin the `-signed` archives and their SHA-256 hashes in T3 Code's `packages/audio-cpp/src/runtime.ts`; its CI
+accepts only files this repository's `T3 signed release` published. Releases stay published, since older T3 Code builds
+download the ones they pin.
 
 To try a Linux build locally:
 
